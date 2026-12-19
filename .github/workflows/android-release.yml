@@ -2,6 +2,8 @@ name: Build & Release APK
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -44,9 +46,9 @@ jobs:
       - name: Rename APK
         run: cp MuteAdsSpace/app/build/outputs/apk/debug/app-debug.apk MuteAdsSpace.apk
 
-      - name: Publish to GitHub Releases
+      - name: Publish latest APK to v1.0 Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0' }}
           files: MuteAdsSpace.apk
           generate_release_notes: true
