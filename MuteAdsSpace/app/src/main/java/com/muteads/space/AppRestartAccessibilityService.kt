@@ -1,6 +1,7 @@
 package com.muteads.space
 
 import android.accessibilityservice.AccessibilityService
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -12,10 +13,14 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.app.NotificationCompat
 
 class AppRestartAccessibilityService : AccessibilityService() {
 
     companion object {
+        private const val CHANNEL_ID = "muteads_space_channel"
+        private const val NOTIFICATION_ID = 101
+
         @Volatile
         private var instance: AppRestartAccessibilityService? = null
 
@@ -25,6 +30,11 @@ class AppRestartAccessibilityService : AccessibilityService() {
         fun requestForceStopAndRelaunch(packageName: String, context: Context) {
             pendingPackage = packageName
             val svc = instance
+            if (svc == null) {
+                notifyDebug(context, "Accessibility NOT connected — toggle it OFF then ON")
+            } else {
+                notifyDebug(context, "Opening App Info for $packageName...")
+            }
             val launcherContext = svc ?: context
             val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")
@@ -32,6 +42,17 @@ class AppRestartAccessibilityService : AccessibilityService() {
             }
             launcherContext.startActivity(settingsIntent)
             svc?.startPolling()
+        }
+
+        private fun notifyDebug(context: Context, text: String) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val n = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setContentTitle("MuteAds Space")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setOngoing(true)
+                .build()
+            nm.notify(NOTIFICATION_ID, n)
         }
     }
 
@@ -47,6 +68,8 @@ class AppRestartAccessibilityService : AccessibilityService() {
             if (pendingPackage != null && pollAttempts < 24) {
                 handler.postDelayed(this, 350L)
             } else if (pendingPackage != null) {
+                val step = if (clickedForceStop) "confirm OK" else "Force stop"
+                notifyDebug(this@AppRestartAccessibilityService, "Timed out finding '$step' button")
                 pendingPackage = null
                 clickedForceStop = false
             }
@@ -70,7 +93,7 @@ class AppRestartAccessibilityService : AccessibilityService() {
         clickedForceStop = false
         pollAttempts = 0
         handler.removeCallbacks(pollRunnable)
-        handler.postDelayed(pollRunnable, 400L)
+        handler.postDelayed(pollRunnable, 450L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -89,14 +112,24 @@ class AppRestartAccessibilityService : AccessibilityService() {
             for (root in roots) {
                 val forceStopNode = findNode(
                     root,
-                    textMatches = listOf("force stop", "stop"),
+                    exactLabels = listOf("force stop", "stop"),
+                    containsLabels = listOf("force stop"),
                     viewIds = listOf("com.android.settings:id/button2", "com.android.settings:id/force_stop_button")
                 )
-                if (forceStopNode != null && forceStopNode.isEnabled) {
+                if (forceStopNode != null) {
+                    if (!forceStopNode.isEnabled) {
+                        notifyDebug(this, "Found 'Force stop' but it is DISABLED (open Spotify first)")
+                        handler.removeCallbacks(pollRunnable)
+                        pendingPackage = null
+                        return
+                    }
                     val clicked = performClick(forceStopNode)
                     if (clicked) {
                         clickedForceStop = true
+                        notifyDebug(this, "Clicked 'Force stop' — waiting for OK dialog")
                         return
+                    } else {
+                        notifyDebug(this, "Found 'Force stop' but click failed")
                     }
                 }
             }
@@ -104,7 +137,8 @@ class AppRestartAccessibilityService : AccessibilityService() {
             for (root in roots) {
                 val confirmNode = findNode(
                     root,
-                    textMatches = listOf("ok", "force stop", "confirm", "yes"),
+                    exactLabels = listOf("ok", "force stop", "yes", "confirm"),
+                    containsLabels = emptyList(),
                     viewIds = listOf("android:id/button1")
                 )
                 if (confirmNode != null && confirmNode.isEnabled) {
@@ -113,6 +147,7 @@ class AppRestartAccessibilityService : AccessibilityService() {
                         handler.removeCallbacks(pollRunnable)
                         pendingPackage = null
                         clickedForceStop = false
+                        notifyDebug(this, "Confirmed Force stop — relaunching Spotify")
                         relaunchAndPlay(targetPkg)
                         return
                     }
@@ -129,34 +164,37 @@ class AppRestartAccessibilityService : AccessibilityService() {
 
     private fun findNode(
         root: AccessibilityNodeInfo,
-        textMatches: List<String>,
+        exactLabels: List<String>,
+        containsLabels: List<String>,
         viewIds: List<String>
     ): AccessibilityNodeInfo? {
         for (id in viewIds) {
             val byId = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()
-            byId?.firstOrNull { it.isEnabled && (it.isClickable || findClickableAncestor(it) != null) }?.let {
+            byId?.firstOrNull()?.let {
                 val label = normalizedLabel(it)
-                if (label.isEmpty() || textMatches.any { m -> label == m || label.contains(m) }) {
+                if (exactLabels.any { m -> label == m } || containsLabels.any { m -> label.contains(m) }) {
                     return it
                 }
             }
         }
-        return findNodeRecursive(root, textMatches)
+        return findNodeRecursive(root, exactLabels, containsLabels)
     }
 
     private fun findNodeRecursive(
         node: AccessibilityNodeInfo,
-        textMatches: List<String>
+        exactLabels: List<String>,
+        containsLabels: List<String>
     ): AccessibilityNodeInfo? {
         val label = normalizedLabel(node)
-        if (label.isNotEmpty() && textMatches.any { label == it || (it.length >= 4 && label.contains(it)) }) {
-            if (node.isEnabled && (node.isClickable || findClickableAncestor(node) != null)) {
+        if (label.isNotEmpty()) {
+            val matched = exactLabels.any { label == it } || containsLabels.any { label.contains(it) }
+            if (matched && (node.isClickable || findClickableAncestor(node) != null)) {
                 return node
             }
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = findNodeRecursive(child, textMatches)
+            val found = findNodeRecursive(child, exactLabels, containsLabels)
             if (found != null) return found
         }
         return null
@@ -176,7 +214,7 @@ class AppRestartAccessibilityService : AccessibilityService() {
         var parent = node.parent
         var depth = 0
         while (parent != null && depth < 6) {
-            if (parent.isClickable && parent.isEnabled) return parent
+            if (parent.isClickable) return parent
             parent = parent.parent
             depth++
         }
