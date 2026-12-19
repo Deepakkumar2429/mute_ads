@@ -107,6 +107,11 @@ class MainActivity : AppCompatActivity() {
             showAddAppDialog()
         }
 
+        findViewById<Button>(R.id.btnRemoveApp).setOnClickListener {
+            if (!isUnlocked) return@setOnClickListener
+            showRemoveAppDialog()
+        }
+
         findViewById<Button>(R.id.btnTestAd).setOnClickListener {
             if (!isUnlocked) return@setOnClickListener
             val wasRunning = AdMonitorService.isRunning
@@ -258,6 +263,26 @@ class MainActivity : AppCompatActivity() {
                     refreshList()
                 }
             }
+            .show()
+    }
+
+    private fun showRemoveAppDialog() {
+        if (spacePackages.isEmpty()) {
+            Toast.makeText(this, "No apps in Space to remove", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val labels = spacePackages.map { getAppLabel(it) }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Remove App from Space")
+            .setItems(labels) { _, which ->
+                val pkg = spacePackages.removeAt(which)
+                saveSpaceApps()
+                refreshList()
+                Toast.makeText(this, "Removed ${getAppLabel(pkg)} from Space", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
