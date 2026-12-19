@@ -46,6 +46,13 @@ class AdMonitorService : Service() {
                 (artist.equals("Spotify", ignoreCase = true) && album.isBlank()) ||
                 (artist.isBlank() && album.isBlank() && (track.isNotBlank() || lengthMs in 1..120_000))
 
+            val status = if (isAd) {
+                "Ad detected: '$track' (id=$trackId)"
+            } else {
+                "Playing: '$track' by '$artist' (len=${lengthMs / 1000}s)"
+            }
+            updateNotification(status)
+
             if (isAd) {
                 triggerSpotifyRestart()
             }
@@ -99,6 +106,11 @@ class AdMonitorService : Service() {
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
+    }
+
+    private fun updateNotification(text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIFICATION_ID, buildNotification(text))
     }
 
     private fun buildNotification(
