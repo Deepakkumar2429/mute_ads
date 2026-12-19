@@ -46,16 +46,13 @@ jobs:
       - name: Rename APK
         run: cp MuteAdsSpace/app/build/outputs/apk/debug/app-debug.apk MuteAdsSpace.apk
 
-      - name: Publish latest APK to v1.0 Release
+      - name: Publish latest APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="$GITHUB_REF_NAME"
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" MuteAdsSpace.apk --clobber
           else
-            gh release create "$TAG" MuteAdsSpace.apk --title "$TAG" --generate-notes
+            TAG="v1.0.${{ github.run_number }}"
           fi
+          gh release create "$TAG" MuteAdsSpace.apk --title "$TAG" --generate-notes --latest
