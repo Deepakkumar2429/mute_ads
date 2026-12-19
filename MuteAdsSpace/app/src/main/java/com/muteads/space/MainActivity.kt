@@ -216,7 +216,6 @@ class MainActivity : AppCompatActivity() {
         }
         val saved = prefs.getStringSet("apps", null)
         if (saved == null) {
-            spacePackages.add("com.spotify.music")
             saveSpaceApps()
         } else {
             spacePackages.addAll(saved)

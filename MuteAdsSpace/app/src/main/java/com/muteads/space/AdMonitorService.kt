@@ -42,7 +42,9 @@ class AdMonitorService : Service() {
 
             val isAd = trackId.contains(":ad:", ignoreCase = true) ||
                 track.equals("Advertisement", ignoreCase = true) ||
-                (track.isNotBlank() && artist.isBlank() && album.isBlank() && lengthMs in 1..35_000)
+                (track.equals("Spotify", ignoreCase = true) && artist.isBlank()) ||
+                (artist.equals("Spotify", ignoreCase = true) && album.isBlank()) ||
+                (artist.isBlank() && album.isBlank() && (track.isNotBlank() || lengthMs in 1..120_000))
 
             if (isAd) {
                 triggerSpotifyRestart()
@@ -99,7 +101,9 @@ class AdMonitorService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(
+        text: String = "Monitoring Spotify for ads (auto close & reopen)"
+    ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
@@ -111,7 +115,7 @@ class AdMonitorService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("MuteAds Space Active")
-            .setContentText("Monitoring Spotify for ads (auto close & reopen)")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(contentIntent)
             .setOngoing(true)

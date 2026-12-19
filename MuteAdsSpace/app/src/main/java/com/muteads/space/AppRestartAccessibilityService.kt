@@ -12,44 +12,25 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import java.lang.ref.WeakReference
 
 class AppRestartAccessibilityService : AccessibilityService() {
 
     companion object {
-        private const val PENDING_TIMEOUT_MS = 10_000L
+        @Volatile
+        private var instance: AppRestartAccessibilityService? = null
 
         @Volatile
         private var pendingPackage: String? = null
 
-        @Volatile
-        private var pendingExpiresAt = 0L
-
-        @Volatile
-        private var instance: WeakReference<AppRestartAccessibilityService>? = null
-
         fun requestForceStopAndRelaunch(packageName: String, context: Context) {
             pendingPackage = packageName
-            pendingExpiresAt = System.currentTimeMillis() + PENDING_TIMEOUT_MS
-
+            val launcherContext = instance ?: context
+            instance?.resetStateLater()
             val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
-
-            // Prefer launching from the AccessibilityService context to avoid Android 10+
-            // background activity start restrictions on regular Services.
-            val serviceContext = instance?.get() ?: context
-            runCatching {
-                serviceContext.startActivity(settingsIntent)
-            }.onFailure {
-                clearPending()
-            }
-        }
-
-        private fun clearPending() {
-            pendingPackage = null
-            pendingExpiresAt = 0L
+            launcherContext.startActivity(settingsIntent)
         }
     }
 
@@ -58,76 +39,62 @@ class AppRestartAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        instance = WeakReference(this)
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+        }
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun resetStateLater() {
+        handler.removeCallbacks(resetRunnable)
+        handler.postDelayed(resetRunnable, 8_000L)
+    }
+
+    private val resetRunnable = Runnable {
+        pendingPackage = null
+        clickedForceStop = false
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val targetPkg = pendingPackage ?: return
-        if (System.currentTimeMillis() > pendingExpiresAt) {
-            resetState()
-            return
-        }
-
         val root = rootInActiveWindow ?: return
 
         if (!clickedForceStop) {
-            val forceStopNode = findExactClickableNodeByText(root, listOf("Force stop", "FORCE STOP"))
+            val forceStopNode = findClickableNodeByText(root, listOf("Force stop", "FORCE STOP"))
             if (forceStopNode != null && forceStopNode.isEnabled) {
                 clickedForceStop = true
                 forceStopNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return
             }
         } else {
-            val confirmNode = findConfirmButton(root)
+            val confirmNode = findClickableNodeByText(root, listOf("OK", "Force stop", "FORCE STOP"))
             if (confirmNode != null && confirmNode.isEnabled) {
                 confirmNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                resetState()
+                handler.removeCallbacks(resetRunnable)
+                pendingPackage = null
+                clickedForceStop = false
                 relaunchAndPlay(targetPkg)
             }
         }
     }
 
     override fun onInterrupt() {
-        resetState()
-        handler.removeCallbacksAndMessages(null)
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        resetState()
-        handler.removeCallbacksAndMessages(null)
-        if (instance?.get() === this) {
-            instance = null
-        }
-    }
-
-    private fun resetState() {
-        clearPending()
+        pendingPackage = null
         clickedForceStop = false
     }
 
-    private fun findConfirmButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        // Match the standard AlertDialog positive button first to avoid clicking
-        // the App Info screen's "Force stop" button a second time.
-        val positiveButtons = root.findAccessibilityNodeInfosByViewId("android:id/button1")
-        for (button in positiveButtons) {
-            if (button.isClickable && button.isEnabled) {
-                return button
-            }
-        }
-        return findExactClickableNodeByText(root, listOf("OK"))
-    }
-
-    private fun findExactClickableNodeByText(
+    private fun findClickableNodeByText(
         root: AccessibilityNodeInfo,
         labels: List<String>
     ): AccessibilityNodeInfo? {
         for (label in labels) {
             val nodes = root.findAccessibilityNodeInfosByText(label)
             for (node in nodes) {
-                val textMatches = node.text?.toString()?.trim().equals(label, ignoreCase = true) ||
-                    node.contentDescription?.toString()?.trim().equals(label, ignoreCase = true)
-                if (!textMatches) continue
-
                 if (node.isClickable) return node
                 var parent = node.parent
                 while (parent != null) {
@@ -141,10 +108,9 @@ class AppRestartAccessibilityService : AccessibilityService() {
 
     private fun relaunchAndPlay(packageName: String) {
         handler.postDelayed({
-            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(launchIntent)
                 handler.postDelayed({
                     dispatchMediaPlay()
