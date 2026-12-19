@@ -1,9 +1,12 @@
 package com.muteads.space
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
@@ -112,9 +115,13 @@ class AppRestartAccessibilityService : AccessibilityService() {
             for (root in roots) {
                 val forceStopNode = findNode(
                     root,
-                    exactLabels = listOf("force stop", "stop"),
+                    exactLabels = listOf("force stop"),
                     containsLabels = listOf("force stop"),
-                    viewIds = listOf("com.android.settings:id/button2", "com.android.settings:id/force_stop_button")
+                    viewIds = listOf(
+                        "com.android.settings:id/button3",
+                        "com.android.settings:id/button2",
+                        "com.android.settings:id/force_stop_button"
+                    )
                 )
                 if (forceStopNode != null) {
                     if (!forceStopNode.isEnabled) {
@@ -123,13 +130,11 @@ class AppRestartAccessibilityService : AccessibilityService() {
                         pendingPackage = null
                         return
                     }
-                    val clicked = performClick(forceStopNode)
+                    val clicked = performClickOrTap(forceStopNode)
                     if (clicked) {
                         clickedForceStop = true
-                        notifyDebug(this, "Clicked 'Force stop' — waiting for OK dialog")
+                        notifyDebug(this, "Tapped 'Force stop' — waiting for OK dialog")
                         return
-                    } else {
-                        notifyDebug(this, "Found 'Force stop' but click failed")
                     }
                 }
             }
@@ -142,7 +147,7 @@ class AppRestartAccessibilityService : AccessibilityService() {
                     viewIds = listOf("android:id/button1")
                 )
                 if (confirmNode != null && confirmNode.isEnabled) {
-                    val clicked = performClick(confirmNode)
+                    val clicked = performClickOrTap(confirmNode)
                     if (clicked) {
                         handler.removeCallbacks(pollRunnable)
                         pendingPackage = null
@@ -205,9 +210,19 @@ class AppRestartAccessibilityService : AccessibilityService() {
         return raw.replace(Regex("\\s+"), " ").trim().lowercase()
     }
 
-    private fun performClick(node: AccessibilityNodeInfo): Boolean {
+    private fun performClickOrTap(node: AccessibilityNodeInfo): Boolean {
         val target = if (node.isClickable) node else findClickableAncestor(node)
-        return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
+            return true
+        }
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (bounds.isEmpty) return false
+        val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .build()
+        return dispatchGesture(gesture, null, null)
     }
 
     private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
