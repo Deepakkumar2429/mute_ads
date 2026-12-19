@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">MuteAds Space</string>
+    <string name="accessibility_service_description">Automates Force Stop and relaunch of Spotify when an ad is detected.</string>
+</resources>

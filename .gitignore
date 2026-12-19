@@ -1,0 +1,13 @@
+# Local Android SDK & tools (non-project)
+android-sdk/
+
+# IDE & build artifacts
+MuteAdsSpace/.gradle/
+MuteAdsSpace/.idea/
+MuteAdsSpace/.kotlin/
+MuteAdsSpace/build/
+MuteAdsSpace/app/build/
+MuteAdsSpace/local.properties
+*.apk
+*.aab
+*.iml
